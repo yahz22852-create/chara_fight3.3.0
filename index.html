@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>SansChannel v3.3.0 Absolute Fixed</title>
+    <style>
+        body{background:#000;color:#fff;
+             font-family:monospace;
+             display:flex;
+             flex-direction:column;
+             align-items:center;
+             justify-content:center;
+             height:100vh;margin:0;
+             overflow:hidden}
+        #gameCanvas{border:4px solid #fff;
+                    background:#000;
+                    box-shadow:0 0 35px 
+                    rgba(255,0,255,0.4)}
+        .info-panel{display:none;gap:15px;
+                    margin-bottom:10px;
+                    font-size:16px;
+                    text-transform:uppercase}
+        #hpLabel{color:red;font-weight:bold}
+        #charaHpLabel{color:#ff0055;font-weight:bold}
+
+        #achieveBox{position:absolute;
+                    top:20px;
+                    background:#222;
+                    border:3px solid #ffb800;
+                    padding:10px 20px;
+                    font-size:18px;
+                    color:#fff;
+                    display:none}
+        .hint-panel{margin-top:10px;
+                    font-size:15px;
+                    color:#ffb800;
+                    display:none;
+                    gap:20px}
+    </style>
+</head>
+
+<body>
+<div id="achieveBox">🏆 АЧИВКА: <span id="achieveText"></span></div>
+<div class="info-panel" id="uiPanel">
+    <div>ТВОЁ ХП: <span id="hpLabel">99</span>/99</div>
+    <div id="phaseText">ФАЗА 1: <span id="charaHpLabel">2200</span></div>
+    <div>ХИЛКИ: <span id="healCountLabel" style="color:#ffb800">8</span> шт</div>
+    <div id="chocUi" style="color:#ff0055;display:none">🍫 ШОКОЛАД: <span id="chocCountLabel">0</span> шт</div>
+    <div id="cdUi" style="color:#00ffff">⚡ КД: <span id="cdText">ГОТОВ</span></div>
+</div>
+<canvas id="gameCanvas" width="960" height="480"></canvas>
+
+<div class="hint-panel" id="hintPanel">
+    <div id="hintZ">[Z] - АТАКА</div>
+    <div id="hintX">[X] - ПИРОГ (+30 ХП)</div>
+    <div id="hintC" style="color:#ff0055;display:none">[C] - ШОКОЛАДКА (ФУЛЛ ХИЛ)</div>
+</div>
+<div style="margin-top:8px;font-size:16px;color:#aaa" id="statusLabel">
+    ОФИЦИАЛЬНЫЙ СТАБИЛЬНЫЙ РЕЛИЗ v3.3.0
+</div>
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+let gameState = 'menu', hp = 99, charaHp = 2200, maxCharaHp = 2200;
+let healsLeft = 8, attackCooldown = 0, totalHeals = 0, phase = 1;
+let isTimingAttack = false, attackLineX = 235, attackLineSpeed = 8;
+let phase1Heals = 0, isHardMode = false, rainbowHue = 0;
+let dialogueText = "", dialogueCallback = null, knives = [];
+let isKnifeSpawnerRunning = false, winType = "", earnCoins = 0;
+let flashAlpha = 0, flashTriggeredInPhase3 = false;
+
+let coins = parseInt(localStorage.getItem('sc_coins')) || 0;
+let hasWeapon = localStorage.getItem('sc_wpn') === 'true';
+let hasHeal = localStorage.getItem('sc_hl') === 'true';
+let hasPlush = localStorage.getItem('sc_plsh') === 'true';
+let hasSoul = localStorage.getItem('sc_sl') === 'true';
+
+let equipWpn = localStorage.getItem('eq_wpn') === 'true';
+let equipHl = localStorage.getItem('eq_hl') === 'true';
+let equipChara = localStorage.getItem('eq_ch') || 'normal';
+let equipSl = localStorage.getItem('eq_sl') === 'true';
+
+let equipBone = localStorage.getItem('eq_bone') === 'true';
+let charaChocCount = parseInt(localStorage.getItem('sc_choc')) || 0;
+let hardModeBeaten = localStorage.getItem('hm_beaten') === 'true';
+
+const bgMusic = new Audio("music.mp3"); bgMusic.loop = true;
+const dmgSound = new Audio("damage.mp3");
+const charaImg = new Image(); charaImg.src = "chara.jpg";
+const coinImg = new Image(); coinImg.src = "coin.png";
+const plushImg = new Image(); plushImg.src = "plush.jpg";
+const sansImg = new Image(); sansImg.src = "sans.png";
+const knifeImg = new Image(); knifeImg.src = "knife.png"; // ИСПОЛЬЗУЕМ ТВОР СПРАЙТ
+const soulImg = new Image(); soulImg.src = "soul.png";   // ИСПОЛЬЗУЕМ ТВОЮ ДУШУ
+
+const shopItems = [
+    {id: 1, n: "Нож Чары (+50 урон)", c: 15, p: hasWeapon},
+    {id: 2, n: "Кола Эвервесс (+50 ХП)", c: 10, p: hasHeal},
+    {id: 3, n: "Скин Плюш Чара", c: 25, p: hasPlush},
+    {id: 4, n: "Артефакт Радужная Душа", c: 45, p: hasSoul}
+];
+const stdNames = ["Обычная Палка (Крит 150)", "Пирог Ториэль (+30 ХП)", "Обычная Чара (Скин)", "Обычная Душа (Красная)"];
+
+const startBtn = {x: 960/2-120, y: 130, w: 240, h: 42};
+const achBtn = {x: 960/2-120, y: 185, w: 240, h: 42};
+const shopBtn = {x: 960/2-120, y: 240, w: 240, h: 42};
+const hardBtn = {x: 960/2-120, y: 295, w: 240, h: 42};
+const phaseSelectBtn = {x: 960/2-120, y: 350, w: 240, h: 42};
+
+const backBtn = {x: 40, y: 30, w: 140, h: 45};
+const menuBtn = {x: 960/2-80, y: 360, w: 160, h: 45};
+const diagBtn = {x: 960/2-100, y: 280, w: 200, h: 45};
+
+let phaseMenuMode = 'normal'; 
+const pBtn1 = {x: 180, y: 220, w: 160, h: 50};
+const pBtn2 = {x: 400, y: 220, w: 160, h: 50};
+const pBtn3 = {x: 620, y: 220, w: 160, h: 50};
+const toggleModeBtn = {x: 960/2-110, y: 310, w: 220, h: 45};
+
+const soul = {x: 235 + 490/2 - 8, y: 160 + 260/2 - 8, size: 16, speed: 5};
+const keys = {};
+let secretInput = "", secretWord = "sanschannel", chickenWord = "chicken", cheatWord = "svcheats1";
+
+function checkSecretWord(e) {
+    if(gameState !== 'menu' && gameState !== 'achievements') return;
+    secretInput += e.key.toLowerCase();
+    if (secretInput.endsWith(secretWord)) {
+        unlockAchievement(5, "СЕКРЕТНОЕ СЛОВО"); secretInput = "";
+    } else if (secretInput.endsWith(chickenWord)) {
+        unlockAchievement(11, "РАЗОБЛАЧИТЕЛЬ МАЛОЛЕТОК"); secretInput = "";
+    } else if (secretInput.endsWith(cheatWord)) {
+        unlockAchievement(15, "ЧИТЫ — ЭТО ПЛОХО"); coins += 100; localStorage.setItem('sc_coins', coins); secretInput = "";
+    }
+}
+window.addEventListener("keydown", checkSecretWord);
+
+const totalAchievementsCount = 19;
+let achievements = [];
+for (let i = 1; i <= totalAchievementsCount; i++) {
+    achievements.push({
+        id: i,
+        unlocked: localStorage.getItem('sc_ach_' + i) === 'true'
+    });
+}
+const achNames = {
+    1: "ТРУ ГЕНОЦИД", 2: "ОБЖОРА", 3: "СТЁР МИР", 4: "ПОЧТИ",
+    5: "СЕКРЕТНОЕ СЛОВО", 6: "НА ВОЛОСКЕ", 7: "ВЕГАН", 8: "ДИАБЕТ 4 СТЕПЕНИ",
+    9: "НАЧАЛО ХАРД МОДА", 10: "ЭТО СЛОЖНЕЕ ЧЕМ Я ДУМАЛ", 11: "РАЗОБЛАЧИТЕЛЬ МАЛОЛЕТОК",
+    12: "ЛУДОМАН", 13: "ХАРДКОРНЫЙ ЛУДОМАН", 14: "СИЛА РАДУГИ",
+    15: "ЧИТЫ — ЭТО ПЛОХО", 16: "ДО ТРЕТЬЕГО КОЛЕНА", 17: "УЛЬТРА-ФИОЛЕТ",
+    18: "АААА МОИ ГЛАЗА", 19: "ЭТА ШАКАЛАД"
+};
+
+function unlockAchievement(id, name) {
+    if (achievements[id - 1].unlocked) return;
+    achievements[id - 1].unlocked = true;
+    localStorage.setItem('sc_ach_' + id, 'true');
+    const box = document.getElementById("achieveBox");
+    const txt = document.getElementById("achieveText");
+    txt.textContent = name;
+    box.style.display = "block";
+    setTimeout(() => { box.style.display = "none"; }, 3500);
+}
+
+canvas.addEventListener("click", function(e) {
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    
+    if (gameState === 'menu') {
+        if (mx >= startBtn.x && mx <= startBtn.x + startBtn.w && my >= startBtn.y && my <= startBtn.y + startBtn.h) {
+            isHardMode = false; phase = 1; resetGame(); gameState = 'dialogue'; startPhase1Dialogue();
+        } else if (mx >= hardBtn.x && mx <= hardBtn.x + hardBtn.w && my >= hardBtn.y && my <= hardBtn.y + hardBtn.h) {
+            isHardMode = true; phase = 1; resetGame(); unlockAchievement(9, "НАЧАЛО ХАРД МОДА"); gameState = 'dialogue'; startHardDialogue();
+        } else if (mx >= achBtn.x && mx <= achBtn.x + achBtn.w && my >= achBtn.y && my <= achBtn.y + achBtn.h) {
+            gameState = 'achievements';
+        } else if (mx >= shopBtn.x && mx <= shopBtn.x + shopBtn.w && my >= shopBtn.y && my <= shopBtn.y + shopBtn.h) {
+            gameState = 'shop';
+        } else if (mx >= phaseSelectBtn.x && mx <= phaseSelectBtn.x + phaseSelectBtn.w && my >= phaseSelectBtn.y && my <= phaseSelectBtn.y + phaseSelectBtn.h) {
+            let hasAll = true; for(let i=1; i<=13; i++) { if(!achievements[i-1].unlocked) hasAll = false; }
+            if(hardModeBeaten || hasAll) { gameState = 'phase_select'; }
+        }
+    }
+
+    else if (gameState === 'shop') {
+        if (mx >= backBtn.x && mx <= backBtn.x + backBtn.w && my >= backBtn.y && my <= backBtn.y + backBtn.h) {
+            gameState = 'menu';
+        }
+        // Секретный Клик по центру Плюшевого Санса (Кость Санса на +100 к урону!)
+        if (mx >= 820 && mx <= 900 && my >= 50 && my <= 130) {
+            equipBone = !equipBone;
+            localStorage.setItem('eq_bone', equipBone ? 'true' : 'false');
+            dmgSound.play();
+        }
+
+        for (let i = 0; i < shopItems.length; i++) {
+            let iy = 100 + i * 55;
+            if (mx >= 40 && mx <= 200 && my >= iy && my <= iy + 35) {
+                let item = shopItems[i];
+                if (!item.p && coins >= item.c) {
+                    coins -= item.c; localStorage.setItem('sc_coins', coins); item.p = true;
+                    if (item.id === 1) localStorage.setItem('sc_wpn', 'true');
+                    if (item.id === 2) localStorage.setItem('sc_hl', 'true');
+                    if (item.id === 3) localStorage.setItem('sc_plsh', 'true');
+                    if (item.id === 4) { localStorage.setItem('sc_sl', 'true'); unlockAchievement(14, "СИЛА РАДУГИ"); }
+                } else if (item.p) {
+                    if (item.id === 1) { equipWpn = !equipWpn; localStorage.setItem('eq_wpn', equipWpn ? 'true' : 'false'); }
+                    if (item.id === 2) { equipHl = !equipHl; localStorage.setItem('eq_hl', equipHl ? 'true' : 'false'); }
+                    if (item.id === 3) { equipChara = (equipChara === 'plush' ? 'normal' : 'plush'); localStorage.setItem('eq_ch', equipChara); }
+                    if (item.id === 4) { equipSl = !equipSl; localStorage.setItem('eq_sl', equipSl ? 'true' : 'false'); }
+                }
+            }
+        }
+    }
+
+    else if (gameState === 'phase_select') {
+        if (mx >= backBtn.x && mx <= backBtn.x + backBtn.w && my >= backBtn.y && my <= backBtn.y + backBtn.h) {
+            gameState = 'menu';
+        } else if (mx >= pBtn1.x && mx <= pBtn1.x + pBtn1.w && my >= pBtn1.y && my <= pBtn1.y + pBtn1.h) {
+            phase = 1; startSelectedPhase();
+        } else if (mx >= pBtn2.x && mx <= pBtn2.x + pBtn2.w && my >= pBtn2.y && my <= pBtn2.y + pBtn2.h) {
+            phase = 2; startSelectedPhase();
+        } else if (mx >= pBtn3.x && mx <= pBtn3.x + pBtn3.w && my >= pBtn3.y && my <= pBtn3.y + pBtn3.h) {
+            phase = 3; startSelectedPhase();
+        } else if (mx >= toggleModeBtn.x && mx <= toggleModeBtn.x + toggleModeBtn.w && my >= toggleModeBtn.y && my <= toggleModeBtn.y + toggleModeBtn.h) {
+            phaseMenuMode = (phaseMenuMode === 'normal' ? 'hard' : 'normal');
+        }
+    }
+
+    else if (gameState === 'achievements') {
+        if (mx >= backBtn.x && mx <= backBtn.x + backBtn.w && my >= backBtn.y && my <= backBtn.y + backBtn.h) gameState = 'menu';
+    }
+    else if (gameState === 'dialogue') {
+        if (mx >= diagBtn.x && mx <= diagBtn.x + diagBtn.w && my >= diagBtn.y && my <= diagBtn.y + diagBtn.h) { if(dialogueCallback) dialogueCallback(); }
+    } 
+    else if (gameState === 'gameover' || gameState === 'win') {
+        if (mx >= menuBtn.x && mx <= menuBtn.x + menuBtn.w && my >= menuBtn.y && my <= menuBtn.y + menuBtn.h) { gameState = 'menu'; document.getElementById("uiPanel").style.display = "none"; document.getElementById("hintPanel").style.display = "none"; }
+    }
+});
+
+function startSelectedPhase() {
+    isHardMode = (phaseMenuMode === 'hard'); resetGame();
+    if (phase === 1) { charaHp = 2200; maxCharaHp = 2200; gameState = 'dialogue'; if(isHardMode) { startHardDialogue(); } else { startPhase1Dialogue(); } }
+    else if (phase === 2) { charaHp = 3500; maxCharaHp = 3500; gameState = 'battle'; startKnifeSpawner(); }
+    else if (phase === 3) { charaHp = 5000; maxCharaHp = 5000; gameState = 'battle'; startKnifeSpawner(); }
+}
+
+function resetGame() {
+    hp = equipSl ? 110 : 99; healsLeft = equipHl ? 12 : 8; knives = []; isKnifeSpawnerRunning = false; attackCooldown = 0; totalHeals = 0; phase1Heals = 0; flashAlpha = 0; flashTriggeredInPhase3 = false;
+    document.getElementById("uiPanel").style.display = "flex"; document.getElementById("hintPanel").style.display = "flex";
+    document.getElementById("hpLabel").textContent = hp; document.getElementById("charaHpLabel").textContent = charaHp; document.getElementById("healCountLabel").textContent = healsLeft; document.getElementById("chocCountLabel").textContent = charaChocCount;
+    if(charaChocCount > 0) { document.getElementById("chocUi").style.display = "block"; document.getElementById("hintC").style.display = "block"; }
+}
+
+window.addEventListener("keydown", function(e) {
+    keys[e.key.toLowerCase()] = true;
+    if (gameState === 'battle') {
+        // КНОПКА X - ХИЛКА ПИРОГОМ ИЛИ КОЛОЙ ЭВЕРВЕСС!
+        if ((e.key === 'x' || e.key === 'х' || e.key === 'X' || e.key === 'Х') && attackCooldown <= 0 && healsLeft > 0) {
+            healsLeft--; totalHeals++; if(phase === 1) phase1Heals++;
+            hp = Math.min(equipSl ? 110 : 99, hp + (equipHl ? 50 : 30));
+            document.getElementById("statusLabel").textContent = equipHl ? "СЬЕЛ КОЛУ ЭВЕРВЕСС! ХП БУСТАНУЛО!" : "СЬЕЛ ПИРОГ ТОРИЭЛЬ! (+30 ХП)";
+            document.getElementById("hpLabel").textContent = hp; document.getElementById("healCountLabel").textContent = healsLeft; attackCooldown = 30;
+            if(totalHeals >= 15) unlockAchievement(8, "ДИАБЕТ 4 СТЕПЕНИ");
+        }
+        if ((e.key === 'c' || e.key === 'с' || e.key === 'C' || e.key === 'С') && charaChocCount > 0 && attackCooldown <= 0) {
+            charaChocCount--; localStorage.setItem('sc_choc', charaChocCount); hp = equipSl ? 110 : 99;
+            document.getElementById("statusLabel").textContent = "СЪЕЛ ШОКОЛАДКУ ЧАРЫ! ФУЛЛ ХИЛЛ! 🍫✨";
+            document.getElementById("hpLabel").textContent = hp; document.getElementById("chocCountLabel").textContent = charaChocCount;
+            if(charaChocCount <= 0) { document.getElementById("chocUi").style.display = "none"; document.getElementById("hintC").style.display = "none"; }
+            attackCooldown = 30;
+        }
+    }
+});
+window.addEventListener("keyup", function(e) { keys[e.key.toLowerCase()] = false; });
+
+function handleBattleInput() {
+    if (attackCooldown > 0) {
+        attackCooldown--; document.getElementById("cdText").textContent = "ЖДИ (" + attackCooldown + ")"; document.getElementById("cdText").style.color = "red";
+    } else {
+        document.getElementById("cdText").textContent = "ГОТОВ"; document.getElementById("cdText").style.color = "#00ffff";
+    }
+    
+    // АТАКА СТРОГО НА Z / Я (ОТКРЫВАЕТ ШКАЛУ БЕЛОЙ ПОЛОСКИ)
+    if ((keys['z'] || keys['я'] || keys['Z'] || keys['Я']) && attackCooldown <= 0 && !isTimingAttack) {
+        isTimingAttack = true; attackLineX = 235;
+    }
+    
+    // ФИКС ВЕЧНОЙ ПОЛОСКИ: При нажатии Space/Enter она МОМЕНТАЛЬНО исчезает!
+    if (isTimingAttack && (keys['enter'] || keys[' '])) {
+        isTimingAttack = false; attackCooldown = 45;
+        let dist = Math.abs(attackLineX - (235 + 490/2));
+        if (dist < 40) { 
+            let baseDmg = equipWpn ? 400 : 150; if (equipBone) baseDmg += 100; charaHp -= baseDmg;
+            document.getElementById("statusLabel").textContent = equipBone ? "⚡ МЕГА-КРИТ КОСТЬЮ САНСА! ⚡" : "🎯 ИДЕАЛЬНО! МЕГА-КРИТ! 🎯";
+        } else {
+            let normalDmg = equipWpn ? 100 : 40; if (equipBone) normalDmg += 100; charaHp -= normalDmg;
+            document.getElementById("statusLabel").textContent = "Обычный удар по Чаре!";
+        }
+        if (charaHp < 0) charaHp = 0;
+        document.getElementById("charaHpLabel").textContent = charaHp;
+        checkPhaseProgression();
+    }
+}
+
+function checkPhaseProgression() {
+    if (charaHp <= 0) {
+        if (phase === 1) { phase = 2; charaHp = 3500; maxCharaHp = 3500; gameState = 'dialogue'; startPhase2Dialogue(); }
+        else if (phase === 2) {
+            if (isHardMode) { hardModeBeaten = true; localStorage.setItem('hm_beaten', 'true'); }
+            if (Math.random() < (isHardMode ? 0.10 : 0.05)) { charaChocCount++; localStorage.setItem('sc_choc', charaChocCount); unlockAchievement(19, "ЭТА ШАКАЛАД"); }
+            phase = 3; charaHp = 5000; maxCharaHp = 5000; gameState = 'dialogue'; startPhase3Dialogue();
+        } else if (phase === 3) {
+            isKnifeSpawnerRunning = false; winType = isHardMode ? "HARD" : "NORMAL";
+            coins += isHardMode ? 50 : 25; localStorage.setItem('sc_coins', coins);
+            unlockAchievement(isHardMode ? 17 : 16, isHardMode ? "УЛЬТРА-ФИОЛЕТ" : "ДО ТРЕТЬЕГО КОЛЕНА");
+            if (phase1Heals === 0 && !isHardMode) unlockAchievement(7, "ВЕГАН");
+            gameState = 'win';
+        }
+    }
+}
+
+function spawnKnifeLoop() {
+    if (!isKnifeSpawnerRunning || gameState !== 'battle') return;
+    let kw = 42, kh = 16, kSpeed = (isHardMode ? 9 : 6) + (phase === 3 ? 2 : 0);
+    let startX = Math.random() < 0.5 ? 235 - kw : 235 + 490;
+    let startY = 160 + Math.random() * (260 - kh);
+    let dir = startX < 235 ? 1 : -1;
+    knives.push({x: startX, y: startY, w: kw, h: kh, vx: dir * kSpeed});
+
+    if (phase === 3 && Math.random() < 0.04 && !flashTriggeredInPhase3) {
+        flashAlpha = 1.0; dmgSound.play(); unlockAchievement(18, "АААА МОИ ГЛАЗА");
+    }
+    setTimeout(spawnKnifeLoop, isHardMode ? (phase === 3 ? 65 : 75) : (phase === 3 ? 120 : 160));
+}
+function startKnifeSpawner() { if (!isKnifeSpawnerRunning) { isKnifeSpawnerRunning = true; spawnKnifeLoop(); } }
+
+function updateGameLogic() {
+    if (gameState !== 'battle') return;
+    handleBattleInput();
+    if (keys['arrowleft'] || keys['a'] || keys['ф']) soul.x = Math.max(235, soul.x - soul.speed);
+    if (keys['arrowright'] || keys['d'] || keys['в']) soul.x = Math.min(235 + 490 - soul.size, soul.x + soul.speed);
+    if (keys['arrowup'] || keys['w'] || keys['ц']) soul.y = Math.max(160, soul.y - soul.speed);
+    if (keys['arrowdown'] || keys['s'] || keys['ы']) soul.y = Math.min(160 + 260 - soul.size, soul.y + soul.speed);
+
+    if (isTimingAttack) { attackLineX += attackLineSpeed; if (attackLineX > 235 + 490) { isTimingAttack = false; attackCooldown = 30; } }
+
+    for (let i = knives.length - 1; i >= 0; i--) {
+        let k = knives[i]; k.x += k.vx;
+        if (soul.x < k.x + k.w && soul.x + soul.size > k.x && soul.y < k.y + k.h && soul.y + soul.size > k.y) {
+            
+            // ТВОЙ ТОЧНЫЙ ИНЖЕНЕРНЫЙ БАЛАНС УРОНА ПО ФАЗАМ!
+            let damageTaken = 10;
+            if (!isHardMode && phase === 1) damageTaken = 4;
+            else if (!isHardMode && phase === 2) damageTaken = 2;
+            else if (isHardMode && phase === 1) damageTaken = 6;
+            else if (isHardMode && phase === 2) damageTaken = 4;
+            
+            hp -= damageTaken; dmgSound.play(); knives.splice(i, 1);
+            document.getElementById("hpLabel").textContent = hp;
+            
+            // ФИКС МУЗЫКИ ПРИ СМЕРТИ: Полная тишина!
+            if (hp <= 0) { hp = 0; gameState = 'gameover'; isKnifeSpawnerRunning = false; bgMusic.pause(); bgMusic.currentTime = 0; }
+            continue;
+        }
+        if (k.x < 100 || k.x > 900) knives.splice(i, 1);
+    }
+    if (flashAlpha > 0) { flashAlpha -= 0.004; if (flashAlpha < 0) flashAlpha = 0; }
+}
+
+function drawGame() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (gameState === 'menu') {
+        ctx.fillStyle = "#fff"; ctx.font = "28px monospace"; ctx.fillText("SANSCHANNEL: ULTIMATE CHARA FIGHT", 220, 70);
+        let btns = [{b: startBtn, t: "START GAME"}, {b: achBtn, t: "ACHIEVEMENTS"}, {b: shopBtn, t: "EQUIPMENT SHOP"}, {b: hardBtn, t: "HARD MODE"}];
+        btns.forEach(item => { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.strokeRect(item.b.x, item.b.y, item.b.w, item.b.h); ctx.fillStyle = "#fff"; ctx.font = "18px monospace"; ctx.fillText(item.t, item.b.x + 35, item.b.y + 26); });
+        let hasAll = true; for(let i=1; i<=13; i++) { if(!achievements[i-1].unlocked) hasAll = false; }
+        if (hardModeBeaten || hasAll) { ctx.strokeStyle = "#ffb800"; ctx.strokeRect(phaseSelectBtn.x, phaseSelectBtn.y, phaseSelectBtn.w, phaseSelectBtn.h); ctx.fillStyle = "#ffb800"; ctx.fillText("🔥 ВЫБОР ФАЗ 🔥", phaseSelectBtn.x + 45, phaseSelectBtn.y + 26); }
+        else { ctx.strokeStyle = "#444"; ctx.strokeRect(phaseSelectBtn.x, phaseSelectBtn.y, phaseSelectBtn.w, phaseSelectBtn.h); ctx.fillStyle = "#444"; ctx.fillText("[ЗАБЛОКИРОВАНО]", phaseSelectBtn.x + 50, phaseSelectBtn.y + 26); }
+    }
+    else if (gameState === 'phase_select') {
+        ctx.fillStyle = "#ffb800"; ctx.font = "26px monospace"; ctx.fillText("⚡ АДМИН-ХАБ: ВЫБОР ФАЗ ⚡", 300, 70);
+        let pMenus = [{b: pBtn1, t: "ФАЗА 1"}, {b: pBtn2, t: "ФАЗА 2"}, {b: pBtn3, t: "ФАЗА 3"}];
+        pMenus.forEach(m => { ctx.strokeStyle = "#fff"; ctx.strokeRect(m.b.x, m.b.y, m.b.w, m.b.h); ctx.fillStyle = "#fff"; ctx.font = "20px monospace"; ctx.fillText(m.t, m.b.x + 40, m.b.y + 32); });
+        ctx.strokeStyle = phaseMenuMode === 'hard' ? "red" : "green"; ctx.strokeRect(toggleModeBtn.x, toggleModeBtn.y, toggleModeBtn.w, toggleModeBtn.h);
+        ctx.fillStyle = phaseMenuMode === 'hard' ? "red" : "green"; ctx.fillText("РЕЖИМ: " + phaseMenuMode.toUpperCase(), toggleModeBtn.x + 40, toggleModeBtn.y + 28);
+        ctx.strokeStyle = "#fff"; ctx.strokeRect(backBtn.x, backBtn.y, backBtn.w, backBtn.h); ctx.fillStyle = "#fff"; ctx.font = "16px monospace"; ctx.fillText("НАЗАД", backBtn.x + 45, backBtn.y + 28);
+    }
+    else if (gameState === 'achievements') {
+        ctx.fillStyle = "#ffb800"; ctx.font = "24px monospace"; ctx.fillText("🏆 СПИСОК ДОСТИЖЕНИЙ (19 ТРОФЕЕВ) 🏆", 240, 45);
+        for (let i = 0; i < totalAchievementsCount; i++) { let col = i % 2 === 0 ? 60 : 500; let row = 90 + Math.floor(i / 2) * 34; ctx.fillStyle = achievements[i].unlocked ? "#00ff33" : "#444"; ctx.font = "14px monospace"; ctx.fillText((i+1) + ". " + achNames[i+1] + (achievements[i].unlocked ? " [ВЫБИТО]" : " [ЗАКРЫТО]"), col, row); }
+        ctx.strokeStyle = "#fff"; ctx.strokeRect(backBtn.x, backBtn.y, backBtn.w, backBtn.h); ctx.fillStyle = "#fff"; ctx.fillText("НАЗАД", backBtn.x + 45, backBtn.y + 28);
+    }
+    else if (gameState === 'shop') {
+        ctx.fillStyle = "#fff"; ctx.font = "24px monospace"; ctx.fillText("СНАРЯЖЕНИЕ У ПЛЮШЕВОГО САНСА", 240, 50); ctx.fillStyle = "#ffb800"; ctx.fillText("БАЛАНС: " + coins, 40, 360);
+        ctx.drawImage(sansImg, 780, 10, 160, 160);
+        if(equipBone) { ctx.fillStyle = "#ffb800"; ctx.font = "14px monospace"; ctx.fillText("🦴 НАДЕТА КОСТЬ САНСА (+100 УРОН)", 520, 360); }
+        for (let i = 0; i < shopItems.length; i++) {
+            let item = shopItems[i]; let iy = 100 + i * 55; ctx.strokeStyle = "#fff"; ctx.strokeRect(40, iy, 160, 35); ctx.fillStyle = item.p ? "#ffb800" : "#00ff33"; ctx.font = "14px monospace"; ctx.fillText(item.p ? "ВЫБРАТЬ" : "КУПИТЬ", 90, iy + 22);
+            ctx.fillStyle = "#fff"; let statusText = stdNames[i];
+            if (item.id === 1 && equipWpn) statusText = "НАДЕТО: Нож Чары (+50 урон)"; if (item.id === 2 && equipHl) statusText = "НАДЕТО: Кола Эвервесс (+50 ХП)"; if (item.id === 3 && equipChara === 'plush') statusText = "НАДЕТО: Скин Плюш Чара"; if (item.id === 4 && equipSl) statusText = "НАДЕТО: Радужная Душа (110 ХП)";
+            ctx.fillText(statusText + " (Цена: " + item.c + ")", 220, iy + 22);
+        }
+        ctx.drawImage(coinImg, 875, 338, 28, 28); ctx.strokeStyle = "#fff"; ctx.strokeRect(backBtn.x, backBtn.y, backBtn.w, backBtn.h); ctx.fillStyle = "#fff"; ctx.font = "16px monospace"; ctx.fillText("НАЗАД", backBtn.x + 45, backBtn.y + 28);
+    }
+    else if (gameState === 'battle') {
+        ctx.strokeStyle = "#fff"; ctx.lineWidth = 4; ctx.strokeRect(235, 160, 490, 260);
+        if (phase === 3) { rainbowHue = (rainbowHue + 3) % 360; ctx.shadowColor = `hsl(${rainbowHue}, 100%, 50%)`; ctx.shadowBlur = isHardMode ? 45 : 25; }
+        else if (isHardMode && phase === 1) { ctx.shadowColor = "red"; ctx.shadowBlur = 25; }
+        ctx.drawImage(charaImg, 960/2 - 60, 20, 120, 120); ctx.shadowBlur = 0; ctx.shadowColor = "transparent";
+
+        // ОТРИСОВКА ТВОИХ СПРАЙТОВ knife.png ИЗ ПАПКИ
+        knives.forEach(k => { ctx.drawImage(knifeImg, k.x, k.y, k.w, k.h); });
+
+        // ОТРИСОВКА ТВОЕГО КРАСИВОГО ПИКСЕЛЬНОГО СЕРДЦА soul.png
+        if (equipSl) {
+            ctx.save(); rainbowHue = (rainbowHue + 3) % 360; ctx.shadowColor = `hsl(${rainbowHue}, 100%, 50%)`; ctx.shadowBlur = 20;
+            ctx.drawImage(soulImg, soul.x, soul.y, soul.size, soul.size); ctx.restore();
+        } else {
+            ctx.drawImage(soulImg, soul.x, soul.y, soul.size, soul.size);
+        }
+        
+        // СТАРАЯ БЕЛАЯ ПОЛОСКА И КРАСНАЯ ЗОНА КРИТА ИЗ 2.9.5!
+        ctx.fillStyle = "#ff0000"; ctx.fillRect(235 + 490/2 - 20, 160, 40, 260); 
+        if (isTimingAttack) { ctx.fillStyle = "#ffffff"; ctx.fillRect(attackLineX, 160, 6, 260); } 
+        
+        if (flashAlpha > 0) { ctx.fillStyle = `rgba(255, 255, 255, ${flashAlpha})`; ctx.fillRect(235, 160, 490, 260); }
+    }
+    else if (gameState === 'win') { ctx.fillStyle = "#00ff33"; ctx.font = "32px monospace"; ctx.fillText("ПОЛНАЯ ПОБЕДА (" + winType + ")!", 260, 165); ctx.fillStyle = "#fff"; ctx.font = "20px monospace"; ctx.fillText("ЗАРАБОТАНО КРИПТО-ШЕКЕЛЕЙ: +" + earnCoins, 300, 230); ctx.strokeStyle = "#fff"; ctx.strokeRect(menuBtn.x, menuBtn.y, menuBtn.w, menuBtn.h); ctx.fillText("В МЕНЮ", menuBtn.x + 50, menuBtn.y + 28); }
+    else if (gameState === 'gameover') { ctx.fillStyle = "red"; ctx.font = "36px monospace"; ctx.fillText("ТЫ ПОГИБ", 960/2 - 90, 180); ctx.strokeStyle = "#fff"; ctx.strokeRect(menuBtn.x, menuBtn.y, menuBtn.w, menuBtn.h); ctx.fillStyle = "#fff"; ctx.font = "18px monospace"; ctx.fillText("В МЕНЮ", menuBtn.x + 50, menuBtn.y + 28); }
+    else if (gameState === 'dialogue') {
+        ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.strokeRect(80, 140, 800, 120); ctx.fillStyle = "#fff"; ctx.font = "18px monospace"; ctx.fillText(dialogueText, 100, 190);
+        
+        // ЛЕГЕНДАРНАЯ ГЕНОЦИД-КНОПКА «УДАРИТЬ ЧАРУ =)» С ЗАПУСКОМ МУЗОНА!
+        ctx.strokeStyle = "#fff"; ctx.strokeRect(diagBtn.x, diagBtn.y, diagBtn.w, diagBtn.h); ctx.fillText("УДАРИТЬ ЧАРУ =)", diagBtn.x + 25, diagBtn.y + 28);
+    }
+}
+
+function startPhase1Dialogue() { bgMusic.play().catch(()=>{}); dialogueText = "Чара: Привет, SansChannel... Готов к финалу вашей экономики?"; dialogueCallback = () => { gameState = 'battle'; startKnifeSpawner(); }; }
+function startHardDialogue() { bgMusic.play().catch(()=>{}); dialogueText = "Чара: ХАРДМОД? Твои 75 миллисекунд станут твоим концом!"; dialogueCallback = () => { dialogueText = "Чара: Посмотрим, как ты справишься без костей Санса!"; dialogueCallback = () => { gameState = 'battle'; startKnifeSpawner(); }; }; }
+function startPhase2Dialogue() { dialogueText = "Чара: ЧТО?! Как ты выжил?! Ладно, включаю пулемёт ножей!"; dialogueCallback = () => { gameState = 'battle'; startKnifeSpawner(); }; }
+function startPhase3Dialogue() { dialogueText = "Чара: Радужная Фаза 3! ГАБЕНЫ НАМ НЕ ПОМОГУТ! СЛОУ ТАКТИК ВКЛЮЧЕНА!"; dialogueCallback = () => { gameState = 'battle'; startKnifeSpawner(); }; }
+
+function gameLoop() { updateGameLogic(); drawGame(); requestAnimationFrame(gameLoop); }
+gameLoop();
+</script>
+</body>
+</html>
